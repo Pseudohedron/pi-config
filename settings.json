@@ -7,7 +7,8 @@
     "npm:pi-mcp-adapter",
     "npm:pi-web-access",
     "npm:pi-claude-subscription-connector",
-    "npm:pi-codex-account"
+    "npm:pi-codex-account",
+    "npm:pi-project-switcher"
   ],
   "extensions": [
     "-builtin:mcp"
