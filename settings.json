@@ -6,7 +6,10 @@
     "npm:@juicesharp/rpiv-ask-user-question",
     "npm:pi-mcp-adapter",
     "npm:pi-web-access",
-    "npm:pi-claude-subscription-connector",
+    {
+      "source": "npm:pi-claude-subscription-connector",
+      "extensions": ["!extensions/usage-status.ts"]
+    },
     "npm:pi-codex-account",
     "npm:pi-project-switcher"
   ],
@@ -22,8 +25,8 @@
         "thinking": "low"
       },
       "worker": {
-        "model": "openai/gpt-6.1-terra",
-        "thinking": "low"
+        "model": "openai/gpt-6.1-sol",
+        "thinking": "medium"
       },
       "reviewer": {
         "model": "anthropic/claude-sonnet-5-5",
