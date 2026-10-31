@@ -1,0 +1,51 @@
+{
+  "lastChangelogVersion": "1.4.0",
+  "packages": [
+    "npm:pi-startup-header",
+    "npm:pi-subagents",
+    "npm:@juicesharp/rpiv-ask-user-question",
+    "npm:pi-mcp-adapter",
+    "npm:pi-web-access",
+    "npm:pi-claude-subscription-connector",
+    "npm:pi-codex-account"
+  ],
+  "extensions": [
+    "-builtin:mcp"
+  ],
+  "defaultProvider": "anthropic",
+  "defaultModel": "claude-opus-5-5",
+  "subagents": {
+    "agentOverrides": {
+      "scout": {
+        "model": "anthropic/claude-haiku-5-5",
+        "thinking": "low"
+      },
+      "worker": {
+        "model": "openai/gpt-6.1-terra",
+        "thinking": "low"
+      },
+      "reviewer": {
+        "model": "anthropic/claude-sonnet-5-5",
+        "thinking": "medium"
+      },
+      "oracle": {
+        "model": "openai/gpt-6.1-sol",
+        "thinking": "high"
+      },
+      "researcher": {
+        "model": "anthropic/claude-sonnet-5-5",
+        "thinking": "low"
+      },
+      "evidence-auditor": {
+        "model": "openai/gpt-6.1-sol",
+        "thinking": "medium"
+      },
+      "delegate": {
+        "model": "anthropic/claude-sonnet-5-5",
+        "thinking": "low"
+      }
+    }
+  },
+  "deviceId": "02115a4f-5dde-4390-97ea-1bd768bd5c7d",
+  "theme": "mossgrave"
+}
