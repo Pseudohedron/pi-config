@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "blender": {
+      "command": "C:/Users/Pseudo/source/repos/modding-workbench/tools/blender-mcp/.venv/Scripts/blender-mcp.exe",
+      "env": {
+        "BLENDER_PATH": "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe"
+      },
+      "timeout": 300,
+      "description": "Blender Lab MCP 1.0.3: run Python in a live Blender 5.2 (add-on on localhost:9876) or a background Blender, read bpy/manual docs, screenshots and renders"
+    }
+  }
+}

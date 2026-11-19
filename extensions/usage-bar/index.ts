@@ -1,12 +1,15 @@
 /**
- * usage-bar — every subscription's usage limits in pi's footer, all the time.
+ * usage-bar — subscription usage limits and DeepSeek API balance in pi's footer.
  *
  *   Claude 5h 32% 2h41m · wk 29% 4d │ GPT 5h 2% 1h33m · wk 0% 7d
  *
  * Unlike pi-claude-subscription-connector's line (active provider only), this shows
- * every OAuth-signed-in provider regardless of the selected model.
+ * every signed-in subscription and configured DeepSeek account regardless of the selected model.
+ * DeepSeek shows remaining credit, not a fabricated percentage or reset window.
  *
  * Sources
+ *   DeepSeek  pi's `deepseek` API key → api.deepseek.com/user/balance
+ *             Footer: total remaining by currency; /usage: grants, top-ups, availability.
  *   Claude  pi's anthropic OAuth token → api.anthropic.com/api/oauth/usage
  *   GPT     chatgpt.com/backend-api/wham/usage, trying tokens in order:
  *             1. pi `openai-codex` OAuth credential
@@ -19,7 +22,9 @@
  *
  * Refresh: session start, every 5 min, and /usage. Claude's 5h/wk also update live from
  * the rate-limit headers on every Claude response (no extra request); GPT re-polls after
- * GPT responses (≥30s apart). HTTP 429 from a usage endpoint backs off (retry-after or 2 min).
+ * GPT responses (≥30s apart). DeepSeek re-polls after completed DeepSeek messages
+ * (≥30s apart), so the balance query happens after generation is billed.
+ * HTTP 429 from a usage endpoint backs off (retry-after or 2 min).
  *
  * Commands
  *   /usage           refresh now and show a detailed breakdown
@@ -34,6 +39,7 @@ import { join } from "node:path";
 const STATUS_KEY = "0-usage-bar"; // footer sorts statuses by key; "0" renders first
 const ANTHROPIC_URL = "https://api.anthropic.com/api/oauth/usage";
 const OPENAI_URL = "https://chatgpt.com/backend-api/wham/usage";
+const DEEPSEEK_URL = "https://api.deepseek.com/user/balance";
 const CODEX_AUTH = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "auth.json");
 const IDLE_REFRESH_MS = 5 * 60_000;
 const MIN_POLL_MS = 30_000;
@@ -49,11 +55,25 @@ interface Window {
 	resetsAt?: number; // epoch ms
 }
 
-type ProviderId = "claude" | "gpt";
+const PROVIDERS = ["claude", "gpt", "deepseek"] as const;
+type ProviderId = (typeof PROVIDERS)[number];
+
+interface BalanceInfo {
+	currency: "USD" | "CNY";
+	total: string;
+	granted?: string;
+	toppedUp?: string;
+}
+
+interface DeepSeekBalance {
+	isAvailable: boolean;
+	balances: BalanceInfo[];
+}
 
 interface ProviderState {
 	name: string;
 	windows: Window[];
+	balance?: DeepSeekBalance;
 	plan?: string;
 	source?: string;
 	error?: "login" | "fetch";
@@ -155,6 +175,22 @@ export function parseOpenAI(json: unknown): { windows: Window[]; plan?: string }
 	return { windows: out, plan: typeof json.plan_type === "string" ? json.plan_type : undefined };
 }
 
+/** Preserve decimal strings so tiny balances do not round down to a misleading zero. */
+export function parseDeepSeek(json: unknown): DeepSeekBalance | undefined {
+	if (!isRecord(json) || typeof json.is_available !== "boolean" || !Array.isArray(json.balance_infos)) return undefined;
+	const amount = (v: unknown): string | undefined =>
+		typeof v === "string" && /^-?\d+(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v)) ? v : undefined;
+	const balances: BalanceInfo[] = [];
+	for (const b of json.balance_infos) {
+		if (!isRecord(b) || (b.currency !== "USD" && b.currency !== "CNY")) continue;
+		const total = amount(b.total_balance);
+		if (total === undefined) continue;
+		balances.push({ currency: b.currency, total, granted: amount(b.granted_balance), toppedUp: amount(b.topped_up_balance) });
+	}
+	if (json.balance_infos.length && !balances.length) return undefined;
+	return { isAvailable: json.is_available, balances };
+}
+
 // ---------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------
@@ -231,8 +267,9 @@ export default function usageBar(pi: ExtensionAPI) {
 	const state: Record<ProviderId, ProviderState> = {
 		claude: { name: "Claude", windows: [] },
 		gpt: { name: "GPT", windows: [] },
+		deepseek: { name: "DeepSeek", windows: [] },
 	};
-	const enabled: Record<ProviderId, boolean> = { claude: false, gpt: false };
+	const enabled: Record<ProviderId, boolean> = { claude: false, gpt: false, deepseek: false };
 	let showResets = true;
 	let ctxRef: ExtensionContext | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
@@ -245,10 +282,18 @@ export default function usageBar(pi: ExtensionAPI) {
 		if (!ctx?.hasUI) return;
 		const theme = ctx.ui.theme;
 		const segs: string[] = [];
-		for (const id of ["claude", "gpt"] as ProviderId[]) {
+		for (const id of PROVIDERS) {
 			if (!enabled[id]) continue;
 			const s = state[id];
 			const name = theme.fg("muted", s.name);
+			if (s.balance) {
+				const body = s.balance.balances.map((b) => `${b.currency} ${b.total}`).join(" · ");
+				const available = s.balance.isAvailable;
+				const text = `${body ? `${body} left` : "balance unavailable"}${available ? "" : " · insufficient balance"}`;
+				const stale = s.error ? theme.fg("warning", " (stale)") : "";
+				segs.push(`${name} ${theme.fg(available ? "success" : "error", text)}${stale}`);
+				continue;
+			}
 			if (s.error === "login" && !s.windows.length) {
 				segs.push(`${name} ${theme.fg("warning", "login needed")}`);
 				continue;
@@ -329,6 +374,26 @@ export default function usageBar(pi: ExtensionAPI) {
 		s.errorDetail = failures.join("; ");
 	}
 
+	async function pollDeepSeek(s: ProviderState) {
+		const token = await reg().getApiKeyForProvider("deepseek");
+		if (!token) return void (s.error = "login");
+		const { status, json } = await getJson(DEEPSEEK_URL, { authorization: `Bearer ${token}` }, s);
+		if (status === 401 || status === 403) {
+			s.error = "login";
+			s.errorDetail = `HTTP ${status}`;
+			return;
+		}
+		const balance = parseDeepSeek(json);
+		if (!balance) {
+			s.error = "fetch";
+			s.errorDetail = status === 200 ? "Invalid balance response" : `HTTP ${status}`;
+			return;
+		}
+		s.balance = balance;
+		s.source = "pi deepseek";
+		s.error = s.errorDetail = undefined;
+	}
+
 	function poll(id: ProviderId, force = false): Promise<void> {
 		const s = state[id];
 		if (!enabled[id]) return Promise.resolve();
@@ -338,7 +403,7 @@ export default function usageBar(pi: ExtensionAPI) {
 		s.lastPollMs = Date.now();
 		s.inFlight = (async () => {
 			try {
-				await (id === "claude" ? pollClaude(s) : pollGPT(s));
+				await (id === "claude" ? pollClaude(s) : id === "gpt" ? pollGPT(s) : pollDeepSeek(s));
 			} catch (e) {
 				s.error = "fetch";
 				s.errorDetail = (e as Error).message;
@@ -362,12 +427,13 @@ export default function usageBar(pi: ExtensionAPI) {
 		};
 		enabled.claude = oauth("anthropic");
 		enabled.gpt = oauth("openai") || oauth("openai-codex") || existsSync(CODEX_AUTH);
+		enabled.deepseek = Boolean(await r.getApiKeyForProvider("deepseek"));
 	}
 
 	async function refreshAll(force = false) {
 		await detectProviders();
 		render();
-		await Promise.all((["claude", "gpt"] as ProviderId[]).map((id) => poll(id, force)));
+		await Promise.all(PROVIDERS.map((id) => poll(id, force)));
 	}
 
 	pi.on("session_start", async (_e, ctx) => {
@@ -396,6 +462,13 @@ export default function usageBar(pi: ExtensionAPI) {
 		}
 	});
 
+	pi.on("message_end", async (event, ctx) => {
+		if (event.message.role !== "assistant" || event.message.provider !== "deepseek") return;
+		ctxRef = ctx;
+		enabled.deepseek = true;
+		void poll("deepseek");
+	});
+
 	pi.on("session_shutdown", async () => {
 		if (timer) clearInterval(timer);
 		timer = undefined;
@@ -403,7 +476,7 @@ export default function usageBar(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("usage", {
-		description: "Subscription usage limits: refresh + details (/usage resets toggles countdowns)",
+		description: "Usage limits and DeepSeek balance: refresh + details (/usage resets toggles countdowns)",
 		handler: async (args, ctx) => {
 			ctxRef = ctx;
 			if (args.trim() === "resets") {
@@ -414,7 +487,7 @@ export default function usageBar(pi: ExtensionAPI) {
 			}
 			await refreshAll(true);
 			const lines: string[] = [];
-			for (const id of ["claude", "gpt"] as ProviderId[]) {
+			for (const id of PROVIDERS) {
 				if (!enabled[id]) continue;
 				const s = state[id];
 				const meta = [s.plan, s.source && `via ${s.source}`].filter(Boolean).join(", ");
@@ -423,10 +496,17 @@ export default function usageBar(pi: ExtensionAPI) {
 					const when = w.resetsAt ? ` — resets ${new Date(w.resetsAt).toLocaleString()} (${countdown(w.resetsAt)})` : "";
 					lines.push(`  ${w.label.padEnd(6)} ${String(w.percent).padStart(3)}% used${when}`);
 				}
+				if (s.balance) {
+					lines.push(`  Balance sufficient for API calls: ${s.balance.isAvailable ? "yes" : "no"}`);
+					for (const b of s.balance.balances) {
+						lines.push(`  ${b.currency} ${b.total} remaining (granted: ${b.granted ?? "n/a"}, topped-up: ${b.toppedUp ?? "n/a"})`);
+					}
+					lines.push("  Account credit, not a usage quota; no percentage or reset time provided.");
+				}
 				if (s.error) lines.push(`  ⚠ ${s.error === "login" ? "login needed" : "fetch failed"}${s.errorDetail ? `: ${s.errorDetail}` : ""}`);
 				if (s.backoffUntil && Date.now() < s.backoffUntil) lines.push(`  rate-limited; retrying in ${countdown(s.backoffUntil)}`);
 			}
-			ctx.ui.notify(lines.length ? lines.join("\n") : "No OAuth subscription providers signed in.", "info");
+			ctx.ui.notify(lines.length ? lines.join("\n") : "No OAuth subscription providers or DeepSeek API key configured.", "info");
 		},
 	});
 }
