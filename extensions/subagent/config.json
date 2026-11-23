@@ -1,3 +1,7 @@
 {
-  "maxSubagentDepth": 3
+  "maxSubagentDepth": 3,
+  "inlineToolDisplay": "summary",
+  "fleetView": true,
+  "asyncWidget": false,
+  "foregroundDetachShortcut": "ctrl+b"
 }

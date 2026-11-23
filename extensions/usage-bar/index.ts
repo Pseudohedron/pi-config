@@ -35,6 +35,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { Type } from "typebox";
 
 const STATUS_KEY = "0-usage-bar"; // footer sorts statuses by key; "0" renders first
 const ANTHROPIC_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -475,6 +476,77 @@ export default function usageBar(pi: ExtensionAPI) {
 		ctxRef = undefined;
 	});
 
+	function providerLines(id: ProviderId): string[] {
+		const s = state[id];
+		const lines: string[] = [];
+		const meta = [s.plan, s.source && `via ${s.source}`].filter(Boolean).join(", ");
+		lines.push(`${s.name}${meta ? ` (${meta})` : ""}`);
+		for (const w of s.windows) {
+			const when = w.resetsAt ? ` — resets ${new Date(w.resetsAt).toLocaleString()} (${countdown(w.resetsAt)})` : "";
+			lines.push(`  ${w.label.padEnd(6)} ${String(w.percent).padStart(3)}% used${when}`);
+		}
+		if (s.balance) {
+			lines.push(`  Balance sufficient for API calls: ${s.balance.isAvailable ? "yes" : "no"}`);
+			for (const b of s.balance.balances) {
+				lines.push(`  ${b.currency} ${b.total} remaining (granted: ${b.granted ?? "n/a"}, topped-up: ${b.toppedUp ?? "n/a"})`);
+			}
+			lines.push("  Account credit, not a usage quota; no percentage or reset time provided.");
+		}
+		if (s.error) lines.push(`  ⚠ ${s.error === "login" ? "login needed" : "fetch failed"}${s.errorDetail ? `: ${s.errorDetail}` : ""}`);
+		if (s.backoffUntil && Date.now() < s.backoffUntil) lines.push(`  rate-limited; retrying in ${countdown(s.backoffUntil)}`);
+		return lines;
+	}
+
+	function providerData(id: ProviderId) {
+		const s = state[id];
+		return {
+			provider: id,
+			plan: s.plan,
+			source: s.source,
+			windows: s.windows.map((w) => ({
+				window: w.label,
+				usedPercent: w.percent,
+				resetsAt: w.resetsAt ? new Date(w.resetsAt).toISOString() : undefined,
+				resetsInMinutes: w.resetsAt ? Math.max(0, Math.round((w.resetsAt - Date.now()) / 60_000)) : undefined,
+			})),
+			balance: s.balance,
+			error: s.error,
+			errorDetail: s.errorDetail,
+			backoffMinutes: s.backoffUntil && Date.now() < s.backoffUntil ? Math.ceil((s.backoffUntil - Date.now()) / 60_000) : undefined,
+		};
+	}
+
+	pi.registerTool({
+		name: "usage_check",
+		label: "Usage check",
+		description:
+			"Report current subscription usage for Claude and GPT (percent of each rate-limit window used and when it resets) and the DeepSeek credit balance. Read-only. Results are cached for 30s, so repeated calls are cheap.",
+		promptSnippet: "Check provider usage windows (Claude 5h/weekly, GPT) and DeepSeek balance",
+		promptGuidelines: [
+			"Use usage_check before launching expensive or parallel subagent work, or when a provider may be near its limit; prefer a provider with headroom and say so in the brief.",
+		],
+		parameters: Type.Object({
+			provider: Type.Optional(
+				Type.Union([Type.Literal("claude"), Type.Literal("gpt"), Type.Literal("deepseek"), Type.Literal("all")], {
+					description: "Provider to check (default all)",
+				}),
+			),
+			force: Type.Optional(Type.Boolean({ description: "Bypass the 30s cache and poll now (default false)" })),
+		}),
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			ctxRef = ctx;
+			await detectProviders();
+			const wanted = !params.provider || params.provider === "all" ? [...PROVIDERS] : [params.provider];
+			await Promise.all(wanted.map((id) => poll(id, params.force === true)));
+			const active = wanted.filter((id) => enabled[id]);
+			if (!active.length) {
+				return { content: [{ type: "text", text: "No matching provider is signed in or configured." }], details: { providers: [] } };
+			}
+			const text = [`Now: ${new Date().toLocaleString()}`, ...active.flatMap(providerLines)].join("\n");
+			return { content: [{ type: "text", text }], details: { providers: active.map(providerData) } };
+		},
+	});
+
 	pi.registerCommand("usage", {
 		description: "Usage limits and DeepSeek balance: refresh + details (/usage resets toggles countdowns)",
 		handler: async (args, ctx) => {
@@ -489,22 +561,7 @@ export default function usageBar(pi: ExtensionAPI) {
 			const lines: string[] = [];
 			for (const id of PROVIDERS) {
 				if (!enabled[id]) continue;
-				const s = state[id];
-				const meta = [s.plan, s.source && `via ${s.source}`].filter(Boolean).join(", ");
-				lines.push(`${s.name}${meta ? ` (${meta})` : ""}`);
-				for (const w of s.windows) {
-					const when = w.resetsAt ? ` — resets ${new Date(w.resetsAt).toLocaleString()} (${countdown(w.resetsAt)})` : "";
-					lines.push(`  ${w.label.padEnd(6)} ${String(w.percent).padStart(3)}% used${when}`);
-				}
-				if (s.balance) {
-					lines.push(`  Balance sufficient for API calls: ${s.balance.isAvailable ? "yes" : "no"}`);
-					for (const b of s.balance.balances) {
-						lines.push(`  ${b.currency} ${b.total} remaining (granted: ${b.granted ?? "n/a"}, topped-up: ${b.toppedUp ?? "n/a"})`);
-					}
-					lines.push("  Account credit, not a usage quota; no percentage or reset time provided.");
-				}
-				if (s.error) lines.push(`  ⚠ ${s.error === "login" ? "login needed" : "fetch failed"}${s.errorDetail ? `: ${s.errorDetail}` : ""}`);
-				if (s.backoffUntil && Date.now() < s.backoffUntil) lines.push(`  rate-limited; retrying in ${countdown(s.backoffUntil)}`);
+				lines.push(...providerLines(id));
 			}
 			ctx.ui.notify(lines.length ? lines.join("\n") : "No OAuth subscription providers or DeepSeek API key configured.", "info");
 		},

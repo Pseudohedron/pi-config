@@ -42,3 +42,10 @@ Subagent-first works well for builds, research and review, but keep small steps 
 3. Do small/mechanical work directly in the parent: git tags/branches, single-file edits, log checks.
 4. Split large implementation into staged worker runs (stage 1 commit, resume for stage 2).
 5. For game/engine code: safety constraints (fail closed, main thread, no unverified addresses) in every brief.
+
+## Comment rule (all projects, 2026-11-21)
+If you are about to write a comment, stop and rethink. Are you writing prose? Are you justifying a bad
+approach? Fix the code instead: rename, extract a function, add a type, simplify. Keep a comment only for a
+non-obvious *why* the code cannot express (engine quirk, invariant, measured limit). Never put stage/ticket/spike
+tags, history ("now", "no longer", "previously"), restatements of the line, or commented-out code in source; git
+history owns that. Include this rule in every writer brief.
