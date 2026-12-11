@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.6.0",
+  "lastChangelogVersion": "1.8.0",
   "packages": [
     "npm:pi-startup-header",
     "npm:pi-subagents",
@@ -16,7 +16,8 @@
     "npm:pi-markdown-box",
     "npm:@sting8k/pi-vcc",
     "npm:pi-caveman",
-    "npm:pi-lens"
+    "npm:pi-lens",
+    "npm:pi-gemini-oauth-apikey"
   ],
   "extensions": [
     "-builtin:mcp"
@@ -77,8 +78,8 @@
     "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "7.0.1",
     "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
     "{\"source\":\"npm:pi-codex-account\",\"scope\":\"user\"}": "0.1.1",
-    "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.12.0",
+    "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.12.1",
     "{\"source\":\"npm:pi-claude-subscription-connector\",\"scope\":\"user\"}": "1.3.0",
-    "{\"source\":\"npm:pi-lens\",\"scope\":\"user\"}": "4.5.2"
+    "{\"source\":\"npm:pi-lens\",\"scope\":\"user\"}": "4.5.3"
   }
 }

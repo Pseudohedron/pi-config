@@ -2,11 +2,11 @@
 name: chief
 description: Chief of staff. Human-facing; takes requests, delegates project work to a Lead, reports status and escalates
 tools: read, grep, find, ls, subagent, contact_supervisor, ask_user_question, usage_check
-extensions: ~/.pi/agent/extensions/usage-bar/index.ts
+extensions: ~/.pi/agent/extensions/usage-bar/index.ts, ~/.pi/agent/npm/node_modules/@juicesharp/rpiv-ask-user-question/index.ts
 allowNestedSubagents: true
 allowedAgents: lead, memory
-model: anthropic/claude-sonnet-5-5
-thinking: medium
+model: openai/gpt-6.1-sol
+thinking: high
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false
